@@ -393,10 +393,14 @@
 
   // currentBase: folder prefix for relative paths stored in the dossier
   var currentBase = '';
+  // Published snapshots are old scans, so their clocks stay at scan time.
+  // Only a fresh out/dossier.json counts down live.
+  var LIVE_URL = '../out/dossier.json';
+  var isSnapshot = true;
   var currentFindings = [];
 
   var SNAPSHOT_SOURCES = [
-    { url: '../out/dossier.json',      base: '../out/',      badge: 'live: out/dossier.json',    cls: 'live' },
+    { url: LIVE_URL,                   base: '../out/',      badge: 'live: out/dossier.json',    cls: 'live' },
     { url: 'data/before/dossier.json', base: 'data/before/', badge: 'before: data/before',       cls: 'demo' },
     { url: 'sample_dossier.json',      base: '../out/',      badge: 'demo: sample_dossier.json',  cls: 'demo' },
   ];
@@ -405,7 +409,7 @@
     var badge = document.getElementById('source-badge');
     return fetch(url, {cache:'no-cache'})
       .then(function(r){ if(!r.ok) throw new Error('not ok'); return r.json(); })
-      .then(function(d){ badge.textContent = badgeText; badge.className = badgeCls; currentBase = base; return d; });
+      .then(function(d){ badge.textContent = badgeText; badge.className = badgeCls; currentBase = base; isSnapshot = url !== LIVE_URL; return d; });
   }
 
   function loadData() {
@@ -416,13 +420,13 @@
     }, Promise.reject(new Error('start')));
     return chain.catch(function(){
       badge.textContent = 'embedded fallback'; badge.className = 'embed';
-      currentBase = '../out/'; return EMBEDDED;
+      currentBase = '../out/'; isSnapshot = true; return EMBEDDED;
     });
   }
 
   function rerender(d) {
     timerIntervals.forEach(clearInterval); timerIntervals = [];
-    renderHeader(d); renderClock(d.clock); renderSummary(d.summary);
+    renderHeader(d); renderClock(d.clock, d.scanned_at); renderSummary(d.summary);
     renderFindings(d.findings); renderDownloads(d);
     requestAnimationFrame(function(){ setupAnimations(); });
   }
@@ -497,7 +501,7 @@
 
   var timerIntervals = [];
 
-  function renderClock(clock) {
+  function renderClock(clock, scannedAt) {
     var el = document.getElementById('cra-content');
     if (!clock) {
       el.innerHTML = '<div class="no-clock-panel"><div class="no-clock-icon">\u2713</div>'
@@ -513,6 +517,7 @@
     var metaHtml = '<div style="font-size:12px;color:var(--muted);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">'
       +'CVE: <strong style="color:var(--text);font-family:var(--font-mono)">'+esc(clock.cve)+'</strong>'
       +' &nbsp;|&nbsp; Aware at: <span style="font-family:var(--font-mono)">'+fmtDate(clock.aware_at)+'</span>'
+      +(isSnapshot ? ' &nbsp;|&nbsp; Demo snapshot: time left when scanned' : '')
       +patchedNote+'</div>';
     el.innerHTML = metaHtml + '<div class="cra-timers" id="cra-timers-grid"></div>';
 
@@ -538,7 +543,7 @@
       grid.appendChild(card);
 
       function tick() {
-        var now = Date.now();
+        var now = isSnapshot ? new Date(scannedAt).getTime() : Date.now();
         var secLeft = Math.max(0, Math.floor((dueMs - now) / 1000));
         var st = timerState(secLeft, totalSec);
         card.className = 'timer-card '+st.cls;
@@ -556,7 +561,7 @@
         }
       }
       tick();
-      timerIntervals.push(setInterval(tick, 1000));
+      if (!isSnapshot) timerIntervals.push(setInterval(tick, 1000));
     });
   }
 
@@ -708,7 +713,7 @@
 
   loadData().then(function(d){
     renderHeader(d);
-    renderClock(d.clock);
+    renderClock(d.clock, d.scanned_at);
     renderSummary(d.summary);
     renderFindings(d.findings);
     renderDownloads(d);

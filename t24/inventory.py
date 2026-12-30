@@ -15,6 +15,7 @@ class VersionCheck:
     installed: str | None   # version string if pinned with ==, else None
     affected_range: str
     in_range: bool | None   # None when present but not pinned (under_investigation)
+    note: str = ""          # why the version is unknown, when "not pinned" is not the reason
 
 
 def parse_requirements(text: str) -> dict[str, str | None]:

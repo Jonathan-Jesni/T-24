@@ -105,7 +105,8 @@ def decide(
             "under_investigation",
             None,
             [],
-            f"{pkg} version is not pinned — cannot determine if in affected range",
+            version_check.note
+            or f"{pkg} version is not pinned — cannot determine if in affected range",
         )
 
     # ── Rule 3: pinned, not in range ────────────────────────────────────────
@@ -142,7 +143,7 @@ def decide(
             "under_investigation",
             None,
             [],
-            f"Static analysis uncertain — dynamic access patterns found: {sites_summary}",
+            f"Static analysis uncertain — cannot rule out a path: {sites_summary}",
         )
 
     # Check coverage (only matters for the not_affected path)

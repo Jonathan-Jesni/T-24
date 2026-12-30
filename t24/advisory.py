@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,10 @@ class AdvisoryExtraction:
     preconditions: list[str]
     advisory_source: str
     raw_advisory_text: str
+    symbol_kinds: dict[str, str] = field(default_factory=dict)   # name → python | template_filter
+
+    def symbol_dicts(self) -> list[dict[str, str]]:
+        return [{"name": s, "kind": self.symbol_kinds.get(s, "python")} for s in self.symbols]
 
 
 # ---------------------------------------------------------------------------
@@ -97,9 +101,11 @@ def _extraction_from_cache(
 ) -> AdvisoryExtraction:
     data = cached.get("extraction", cached)
     symbols_raw = data.get("symbols", [])
+    kinds: dict[str, str] = {}
     if symbols_raw and isinstance(symbols_raw[0], dict):
         symbols_filtered = _verbatim_filter(symbols_raw, advisory_text)
         symbol_names = [s["name"] for s in symbols_filtered]
+        kinds = _kinds(symbols_filtered)
     else:
         symbol_names = [s for s in symbols_raw if isinstance(s, str) and s in advisory_text]
     return AdvisoryExtraction(
@@ -111,6 +117,7 @@ def _extraction_from_cache(
         preconditions=data.get("preconditions", []),
         advisory_source=data.get("advisory_source", advisory_source),
         raw_advisory_text=advisory_text,
+        symbol_kinds=kinds,
     )
 
 
@@ -125,7 +132,7 @@ def _write_cache(cache_file: Path, raw: Any, extraction: AdvisoryExtraction) -> 
             "package": extraction.package,
             "affected_range": extraction.affected_range,
             "fixed_version": extraction.fixed_version,
-            "symbols": [{"name": s, "kind": "python"} for s in extraction.symbols],
+            "symbols": extraction.symbol_dicts(),
             "preconditions": extraction.preconditions,
             "advisory_source": extraction.advisory_source,
         },
@@ -155,6 +162,10 @@ def _verbatim_filter(
 # ---------------------------------------------------------------------------
 # Parsing helpers
 # ---------------------------------------------------------------------------
+
+def _kinds(symbols: list[dict[str, str]]) -> dict[str, str]:
+    return {s["name"]: s.get("kind") or "python" for s in symbols}
+
 
 def _parse_source_url(text: str) -> str:
     m = _SOURCE_RE.search(text)
@@ -197,7 +208,8 @@ def _build_extraction(
     if symbols_raw and isinstance(symbols_raw[0], str):
         symbols_raw = [{"name": s, "kind": "python"} for s in symbols_raw]
 
-    symbol_names = [s["name"] for s in _verbatim_filter(symbols_raw, advisory_text)]
+    kept = _verbatim_filter(symbols_raw, advisory_text)
+    symbol_names = [s["name"] for s in kept]
 
     advisory_range = _extract_range_from_text(advisory_text)
     advisory_fixed = _extract_fixed_from_text(advisory_text)
@@ -220,6 +232,7 @@ def _build_extraction(
         preconditions=raw.get("preconditions", []),
         advisory_source=advisory_source,
         raw_advisory_text=advisory_text,
+        symbol_kinds=_kinds(kept),
     )
 
 

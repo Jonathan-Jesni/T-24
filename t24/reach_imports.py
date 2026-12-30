@@ -58,7 +58,7 @@ def build_import_map(
             if level > 0:
                 # Relative import — resolve against own_dotted_path
                 base = _relative_base(own_dotted_path, level)
-                module = f"{base}.{module}" if module else base
+                module = ".".join(p for p in (base, module) if p)
 
             for alias in node.names:
                 if alias.name == "*":

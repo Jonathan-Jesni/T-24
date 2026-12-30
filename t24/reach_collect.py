@@ -118,6 +118,9 @@ def collect_calls_in_stmts(
                 method_name = node.func.attr
                 call_str = ast.unparse(node.func)
                 mbucket.append((method_name, node.lineno, call_str))
+            elif isinstance(node.func, ast.Name):
+                # Plain call to a function or class of this file: helper(...)
+                bucket.append((node.func.id, node.lineno, node.func.id))
 
             # Keyword-argument references: Loader=yaml.FullLoader
             for kw in node.keywords:
@@ -125,6 +128,8 @@ def collect_calls_in_stmts(
                 if ref:
                     ref_str = ast.unparse(kw.value)
                     bucket.append((ref, kw.value.lineno, ref_str))
+                elif isinstance(kw.value, ast.Name):
+                    bucket.append((kw.value.id, kw.value.lineno, kw.value.id))
 
             # Positional-argument references: run(yaml.full_load, raw)
             for arg in node.args:
@@ -132,6 +137,8 @@ def collect_calls_in_stmts(
                 if ref:
                     ref_str = ast.unparse(arg)
                     bucket.append((ref, arg.lineno, ref_str))
+                elif isinstance(arg, ast.Name):
+                    bucket.append((arg.id, arg.lineno, arg.id))
 
             self.generic_visit(node)
 

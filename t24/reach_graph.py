@@ -82,6 +82,8 @@ def build_graph(
                 # Same-file function (plain name)?
                 if callee_fq in pf.calls:
                     edges.append(((pf.rel_path, callee_fq), line, call_str))
+                elif f"{callee_fq}.__init__" in pf.calls:
+                    edges.append(((pf.rel_path, f"{callee_fq}.__init__"), line, call_str))
 
         # Over-approximation: unresolved obj.method() → all product methods
         for func_name, mcalls in pf.method_calls.items():
@@ -141,5 +143,7 @@ def _resolve_to_product(
         mod, func = parts
         if mod in dotted_to_file:
             pf = dotted_to_file[mod]
+            if func not in pf.calls and f"{func}.__init__" in pf.calls:
+                func = f"{func}.__init__"
             return (pf.rel_path, func)
     return None

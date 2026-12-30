@@ -61,6 +61,7 @@ def run_scan(args: argparse.Namespace) -> int:
     """Execute the scan sub-command; return exit code."""
     _load_dotenv()
 
+    from t24 import deps
     from t24.advisory import extract
     from t24.qualify import qualify_symbols_with_kind
     from t24.inventory import check_installed_packages, VersionCheck
@@ -130,13 +131,19 @@ def run_scan(args: argparse.Namespace) -> int:
             return 1
 
     version_checks = check_installed_packages(requirements_text, extractions)
+    for i, vc in enumerate(version_checks):
+        reason = None if vc.present else deps.unlisted_reason(vc.package, requirements_text)
+        if reason:
+            version_checks[i] = VersionCheck(
+                package=vc.package, present=True, installed=None,
+                affected_range=vc.affected_range, in_range=None, note=reason)
     vc_map = {vc.package: vc for vc in version_checks}
 
     # Collect all targets for a single reach scan
     all_py_targets: list[str] = []
     all_tpl_filters: list[str] = []
     for ext in extractions:
-        sym_dicts = [{"name": s, "kind": "python"} for s in ext.symbols]
+        sym_dicts = ext.symbol_dicts()
         py_t, tpl_f = qualify_symbols_with_kind(ext.package, sym_dicts)
         all_py_targets.extend(py_t)
         all_tpl_filters.extend(tpl_f)
@@ -162,7 +169,7 @@ def run_scan(args: argparse.Namespace) -> int:
             package=canonical, present=False, installed=None,
             affected_range=ext.affected_range, in_range=False,
         )
-        sym_dicts = [{"name": s, "kind": "python"} for s in ext.symbols]
+        sym_dicts = ext.symbol_dicts()
         py_targets, tpl_targets = qualify_symbols_with_kind(ext.package, sym_dicts)
         relevant_rr = [rr for t in py_targets + tpl_targets for rr in reach_map.get(t, [])]
 

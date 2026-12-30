@@ -27,6 +27,12 @@ from t24.reach_graph import (
     path_to_dotted,
 )
 from t24.reach_bfs import EvidenceHop, ReachResult, bfs_reach
+from t24.reach_refs import (
+    canonical_name,
+    collect_references,
+    untraced_filter_uses,
+    untraced_uses,
+)
 
 __all__ = ["scan", "ReachResult", "EvidenceHop"]
 
@@ -87,6 +93,12 @@ def scan(
         except SyntaxError:
             parse_failures += 1
 
+    # Follow names re-exported by the product's own modules
+    modules = {pf.dotted_path: pf for pf in parsed}
+    for pf in parsed:
+        for func, calls in pf.calls.items():
+            pf.calls[func] = [(canonical_name(fq, modules), ln, s) for fq, ln, s in calls]
+
     graph = build_graph(parsed)
     entries = collect_entry_nodes(parsed, entry_points, cwd)
 
@@ -99,6 +111,20 @@ def scan(
         root=root,
         cwd=cwd,
     )
+
+    # Safety net: a target with no path is only cleared if every use is dead code
+    refs = collect_references(parsed, modules)
+    filter_names = set(template_filters)
+    for i, r in enumerate(results):
+        if r.reachable:
+            continue
+        if i >= len(targets) and r.target in filter_names:
+            sites = untraced_filter_uses(r.target, parsed, root, cwd)
+        else:
+            sites = untraced_uses(r.target, refs, graph, entries, bool(entry_points))
+        if sites:
+            r.uncertain_sites = sites + r.uncertain_sites
+            r.uncertain = True
 
     # Patch in accurate file counts (includes parse failures)
     actual_parsed = files_found_base - parse_failures

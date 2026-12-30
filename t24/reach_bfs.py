@@ -14,6 +14,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from t24.reach_graph import Node, ParsedFile, UncertainSite
+from t24.reach_parse import rel_fwd_product
 
 _MODULE_LEVEL = "<module>"
 
@@ -137,7 +138,7 @@ def _bfs(
                     if hit_line is not None:
                         render_line = _find_render_line(fq_calls, node)
                         if render_line:
-                            tmpl_rel = tmpl_path.relative_to(cwd).as_posix()
+                            tmpl_rel = rel_fwd_product(tmpl_path, cwd, root)
                             render_hop = EvidenceHop(
                                 file=rel_file, line=render_line,
                                 function=func_name,

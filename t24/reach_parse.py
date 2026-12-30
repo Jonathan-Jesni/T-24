@@ -138,8 +138,8 @@ def parse_file(
     """Parse one Python file and build its call map.
 
     Class methods are stored under the qualified name "ClassName.method_name"
-    so they are never conflated with module-level code.  The module-level sweep
-    skips class bodies entirely (class bodies run at import; method bodies do not).
+    so they are never conflated with module-level code.  Class bodies, decorators
+    and default arguments run at import, so they count as module-level code.
     """
     if target_modules is None:
         target_modules = frozenset()
@@ -148,7 +148,9 @@ def parse_file(
     dotted = path_to_dotted(path, root)
     source = path.read_text(encoding="utf-8", errors="replace")
     tree = ast.parse(source, filename=str(path))
-    aliases = build_import_map(tree, product_dotted_paths, own_dotted_path=dotted)
+    # Inside a package's __init__.py, "from ." means the package itself.
+    own = f"{dotted}.__init__".lstrip(".") if path.name == "__init__.py" else dotted
+    aliases = build_import_map(tree, product_dotted_paths, own_dotted_path=own)
 
     pf = ParsedFile(rel_path=rel, dotted_path=dotted, tree=tree, aliases=aliases)
 
@@ -163,19 +165,13 @@ def parse_file(
             collect_calls_in_stmts(
                 node.body, aliases, node.name, pf, target_modules
             )
-            if any(_is_flask_decorator(d) for d in node.decorator_list):
+            module_stmts.extend(_definition_time_stmts(node))
+            if _contains_route(node):
                 pf.entry_points.append(node.name)
         elif isinstance(node, ast.ClassDef):
-            _collect_class_methods(node, aliases, pf, target_modules)
-        elif isinstance(node, ast.If):
-            test = node.test
-            if (isinstance(test, ast.Compare)
-                    and isinstance(test.left, ast.Name)
-                    and test.left.id == "__name__"):
-                collect_calls_in_stmts(
-                    node.body, aliases, _MODULE_LEVEL, pf, target_modules
-                )
-                pf.entry_points.append(_MODULE_LEVEL)
+            module_stmts.extend(
+                _collect_class_methods(node, aliases, pf, target_modules)
+            )
         else:
             module_stmts.append(node)
 
@@ -191,19 +187,61 @@ def parse_file(
     return pf
 
 
+def _contains_route(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True for a route, and for an app factory that defines routes inside it.
+
+    Nested functions are collected under the outer name, so the outer function
+    is the entry point.
+    """
+    return any(
+        _is_flask_decorator(d)
+        for node in ast.walk(func)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for d in node.decorator_list
+    )
+
+
+def _definition_time_stmts(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> list[ast.stmt]:
+    """Expressions that run when a def or class is executed, not when it is called."""
+    exprs: list[ast.expr] = []
+    for dec in node.decorator_list:
+        # "@wrap" calls wrap(f); "@wrap(x)" is already a call.
+        exprs.append(dec if isinstance(dec, ast.Call)
+                     else ast.copy_location(ast.Call(func=dec, args=[], keywords=[]), dec))
+    if isinstance(node, ast.ClassDef):
+        exprs += [*node.bases, *(k.value for k in node.keywords)]
+    else:
+        exprs += [*node.args.defaults, *(d for d in node.args.kw_defaults if d)]
+    return [ast.copy_location(ast.Expr(value=e), e) for e in exprs]
+
+
 def _collect_class_methods(
     class_node: ast.ClassDef,
     aliases: dict[str, str],
     pf: ParsedFile,
     target_modules: frozenset[str],
-) -> None:
-    """Collect calls inside each method body under "ClassName.method_name"."""
+) -> list[ast.stmt]:
+    """Collect calls inside each method body under "ClassName.method_name".
+
+    Returns the statements that run when the class is defined, at import time.
+    """
     class_name = class_node.name
+    import_time = _definition_time_stmts(class_node)
     for item in class_node.body:
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
             qualified = f"{class_name}.{item.name}"
             collect_calls_in_stmts(
                 item.body, aliases, qualified, pf, target_modules
             )
+            import_time.extend(_definition_time_stmts(item))
+            if _contains_route(item):
+                pf.entry_points.append(qualified)
         elif isinstance(item, ast.ClassDef):
-            _collect_class_methods(item, aliases, pf, target_modules)
+            import_time.extend(
+                _collect_class_methods(item, aliases, pf, target_modules)
+            )
+        else:
+            import_time.append(item)
+    return import_time
